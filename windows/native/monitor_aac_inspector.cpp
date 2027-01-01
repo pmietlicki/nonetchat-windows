@@ -5,7 +5,9 @@
 #include <mferror.h>
 #include <propvarutil.h>
 
+#include <algorithm>
 #include <limits>
+#include <mutex>
 #include <utility>
 
 namespace nonet {
@@ -13,7 +15,115 @@ namespace {
 using Microsoft::WRL::ComPtr;
 using Microsoft::WRL::Make;
 
-HRESULT Scan(IMFSourceReader* reader, MonitorAacMetadata* media) {
+// Media Foundation provides the asynchronous byte stream over this read-only
+// IStream. Each clone has a cursor, and shares the original pinned source.
+class PrefixStream final : public Microsoft::WRL::RuntimeClass<
+    Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IStream> {
+ public:
+  struct Source {
+    Source(IMFByteStream* stream, fmp4::AudioPrefix prefix,
+           std::function<bool()> current)
+        : stream(stream), prefix(prefix), current(std::move(current)) {}
+    const ComPtr<IMFByteStream> stream;
+    const fmp4::AudioPrefix prefix;
+    const std::function<bool()> current;
+    std::mutex mutex;
+  };
+
+  explicit PrefixStream(std::shared_ptr<Source> source, QWORD position = 0)
+      : source_(std::move(source)), position_(position) {}
+
+  STDMETHODIMP Read(void* data, ULONG count, ULONG* actual) override {
+    if (actual) *actual = 0;
+    if (count && !data) return STG_E_INVALIDPOINTER;
+    return Locked([&]() -> HRESULT {
+      const auto bytes = static_cast<ULONG>(
+          (std::min)(QWORD(count), source_->prefix.bytes - position_));
+      if (!bytes) return count ? S_FALSE : S_OK;
+      auto hr = source_->stream->SetCurrentPosition(position_);
+      ULONG received = 0;
+      auto* output = static_cast<BYTE*>(data);
+      if (SUCCEEDED(hr)) hr = source_->stream->Read(output, bytes, &received);
+      if (FAILED(hr)) return hr;
+      if (received != bytes) return STG_E_READFAULT;
+      source_->prefix.ApplyDuration(position_, output, received);
+      position_ += received;
+      if (actual) *actual = received;
+      return received == count ? S_OK : S_FALSE;
+    });
+  }
+
+  STDMETHODIMP Seek(LARGE_INTEGER delta, DWORD origin,
+                    ULARGE_INTEGER* position) override {
+    return Locked([&]() -> HRESULT {
+      LONGLONG base = 0;
+      if (origin == STREAM_SEEK_CUR) base = static_cast<LONGLONG>(position_);
+      else if (origin == STREAM_SEEK_END)
+        base = static_cast<LONGLONG>(source_->prefix.bytes);
+      else if (origin != STREAM_SEEK_SET) return STG_E_INVALIDFUNCTION;
+      const auto length = static_cast<LONGLONG>(source_->prefix.bytes);
+      if (delta.QuadPart < -base || delta.QuadPart > length - base)
+        return STG_E_INVALIDFUNCTION;
+      position_ = static_cast<QWORD>(base + delta.QuadPart);
+      if (position) position->QuadPart = position_;
+      return S_OK;
+    });
+  }
+
+  STDMETHODIMP Stat(STATSTG* stat, DWORD flags) override {
+    if (!stat) return STG_E_INVALIDPOINTER;
+    if (flags != STATFLAG_DEFAULT && flags != STATFLAG_NONAME)
+      return STG_E_INVALIDFLAG;
+    *stat = {};
+    stat->type = STGTY_STREAM;
+    stat->cbSize.QuadPart = source_->prefix.bytes;
+    stat->grfMode = STGM_READ;
+    return S_OK;
+  }
+
+  STDMETHODIMP Clone(IStream** stream) override {
+    if (!stream) return STG_E_INVALIDPOINTER;
+    *stream = nullptr;
+    return Locked([&]() -> HRESULT {
+      auto clone = Make<PrefixStream>(source_, position_);
+      if (!clone) return E_OUTOFMEMORY;
+      *stream = clone.Detach();
+      return S_OK;
+    });
+  }
+
+  STDMETHODIMP Write(const void*, ULONG, ULONG*) override {
+    return STG_E_ACCESSDENIED;
+  }
+  STDMETHODIMP SetSize(ULARGE_INTEGER) override { return STG_E_ACCESSDENIED; }
+  STDMETHODIMP CopyTo(IStream*, ULARGE_INTEGER, ULARGE_INTEGER*,
+                       ULARGE_INTEGER*) override { return E_NOTIMPL; }
+  STDMETHODIMP Commit(DWORD) override { return STG_E_ACCESSDENIED; }
+  STDMETHODIMP Revert() override { return STG_E_INVALIDFUNCTION; }
+  STDMETHODIMP LockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override {
+    return STG_E_INVALIDFUNCTION;
+  }
+  STDMETHODIMP UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override {
+    return STG_E_INVALIDFUNCTION;
+  }
+
+ private:
+  template <typename Call>
+  HRESULT Locked(Call&& call) noexcept {
+    try {
+      std::lock_guard<std::mutex> lock(source_->mutex);
+      return source_->current() ? call() : STG_E_REVERTED;
+    } catch (...) {
+      return E_FAIL;
+    }
+  }
+
+  const std::shared_ptr<Source> source_;
+  QWORD position_;
+};
+
+HRESULT Scan(IMFSourceReader* reader, MonitorAacMetadata* media,
+             const std::function<bool()>& current) {
   ComPtr<IMFMediaType> type;
   HRESULT hr = reader->GetNativeMediaType(0, 0, &type);
   if (FAILED(hr)) return hr;
@@ -46,6 +156,7 @@ HRESULT Scan(IMFSourceReader* reader, MonitorAacMetadata* media) {
   bool first = true, second = false;
   LONGLONG previous = 0;
   while (true) {
+    if (current && !current()) return E_ABORT;
     ComPtr<IMFSample> sample;
     DWORD flags = 0, stream_index = 0;
     LONGLONG timestamp = 0;
@@ -81,7 +192,7 @@ struct MonitorAacInspector::Impl {
   explicit Impl(Factory value) : factory(std::move(value)), thread(GetCurrentThreadId()) {}
   Factory factory;
   const DWORD thread;
-  ComPtr<ConfirmedMonitorByteStream> stream;
+  ComPtr<IMFByteStream> stream;
   ComPtr<IMFSourceReader> reader;
   MonitorAacMetadata media;
   bool attempted = false, closing = false;
@@ -93,15 +204,35 @@ MonitorAacInspector::MonitorAacInspector(Factory factory)
     : impl_(std::make_unique<Impl>(std::move(factory))) {}
 MonitorAacInspector::~MonitorAacInspector() = default;
 
-HRESULT MonitorAacInspector::Inspect(IMFByteStream* owned_stream) noexcept {
+HRESULT MonitorAacInspector::Inspect(IMFByteStream* owned_stream,
+                                     const fmp4::AudioPrefix* prefix,
+                                     std::function<bool()> current) noexcept {
   auto& self = *impl_;
   if (!self.OnThread()) return RPC_E_WRONG_THREAD;
   if (self.attempted || self.closing) return MF_E_INVALIDREQUEST;
   self.attempted = true;
   if (!owned_stream) return self.status = E_INVALIDARG;
   try {
-    self.stream = Make<ConfirmedMonitorByteStream>(owned_stream);
-    if (!self.stream) return self.status = E_OUTOFMEMORY;
+    if (prefix) {
+      if (!current || !current() || !prefix->bytes ||
+          prefix->bytes > fmp4::AudioAdmission::max_bytes ||
+          prefix->duration.offset > prefix->bytes ||
+          (prefix->duration.width != 4 && prefix->duration.width != 8) ||
+          prefix->duration.width > prefix->bytes - prefix->duration.offset)
+        return self.status = E_INVALIDARG;
+      auto source = std::make_shared<PrefixStream::Source>(owned_stream, *prefix,
+                                                          current);
+      auto view = Make<PrefixStream>(std::move(source));
+      if (!view) return self.status = E_OUTOFMEMORY;
+      const auto hr = MFCreateMFByteStreamOnStream(view.Get(), &self.stream);
+      if (FAILED(hr)) return self.status = hr;
+    } else {
+      self.stream = owned_stream;
+    }
+    if (!self.stream) return self.status = E_UNEXPECTED;
+    auto checked = Make<ConfirmedMonitorByteStream>(self.stream.Get());
+    if (!checked) return self.status = E_OUTOFMEMORY;
+    self.stream = checked;
     QWORD bytes = 0;
     auto hr = self.stream->GetLength(&bytes);
     if (FAILED(hr)) return self.status = hr;
@@ -115,7 +246,7 @@ HRESULT MonitorAacInspector::Inspect(IMFByteStream* owned_stream) noexcept {
         MFCreateSourceReaderFromByteStream(self.stream.Get(), attributes.Get(), &self.reader);
     if (FAILED(hr)) return self.status = hr;
     if (!self.reader) return self.status = E_UNEXPECTED;
-    hr = Scan(self.reader.Get(), &self.media);
+    hr = Scan(self.reader.Get(), &self.media, current);
     if (FAILED(hr)) return self.status = hr;
     QWORD after = 0;
     hr = self.stream->GetLength(&after);

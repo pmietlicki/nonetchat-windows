@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.14)
 project(runner LANGUAGES CXX)
 
+option(NONETCHAT_WINDOWS_VOICE_MEMO "Enable Windows voice memos" ON)
+
 # Define the application target. To change its name, change BINARY_NAME in the
 # top-level CMakeLists.txt, not the value here, or `flutter run` will no longer
 # work.
@@ -14,6 +16,15 @@ add_executable(${BINARY_NAME} WIN32
   "../native/local_media_indicator.cpp"
   "../native/local_media_indicator_win32.cpp"
   "../native/monitor_recording_permission.cpp"
+  "../native/monitor_aac_sink.cpp"
+  "../native/monitor_av_fragment_stream.cpp"
+  "../native/monitor_fragment_stream.cpp"
+  "../native/monitor_pcm_pump.cpp"
+  "../native/monitor_recording_file.cpp"
+  "../native/monitor_recording_stream.cpp"
+  "../native/voice_memo_input.cpp"
+  "../native/voice_memo_take.cpp"
+  "../native/voice_memo_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
   "Runner.rc"
   "runner.exe.manifest"
@@ -33,13 +44,18 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_BUILD=${FLUTT
 # Disable Windows macros that collide with C++ standard library functions.
 target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 target_compile_definitions(${BINARY_NAME} PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+if(NONETCHAT_WINDOWS_VOICE_MEMO)
+  target_compile_definitions(${BINARY_NAME} PRIVATE NONETCHAT_WINDOWS_VOICE_MEMO)
+endif()
 
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app ws2_32.lib)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
-target_link_libraries(${BINARY_NAME} PRIVATE shell32.lib wtsapi32.lib)
-target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
+target_link_libraries(${BINARY_NAME} PRIVATE shell32.lib wtsapi32.lib
+  mf.lib mfplat.lib mfreadwrite.lib mfuuid.lib ole32.lib version.lib)
+target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../native")
 
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)

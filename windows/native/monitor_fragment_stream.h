@@ -25,6 +25,7 @@ class MonitorFragmentStream final {
   HRESULT failure() const noexcept;
   HRESULT Close() noexcept;
   bool quota_prefix() const noexcept;
+  std::uint64_t closed_bytes() const noexcept;
   fmp4::Stop limit() const noexcept;
 
  private:

@@ -12,10 +12,15 @@
 #include <winrt/Windows.Storage.Streams.h>
 
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <limits>
 #include <mutex>
 #include <utility>
+
+#ifdef NONET_MONITOR_PREVIEW_FIXTURE
+#include <cstdio>
+#endif
 
 namespace nonet {
 namespace {
@@ -81,7 +86,41 @@ HRESULT Failure() noexcept {
     return E_FAIL;
   }
 }
+#ifdef NONET_MONITOR_PREVIEW_FIXTURE
+// Every opening captures its own fixture observation. A callback already
+// submitted by a retiring player cannot write into the next observation.
+std::shared_ptr<std::atomic<HRESULT>> fixture_media_failure;
+void ReportFixtureMediaFailure(
+    const winrt::Windows::Media::Playback::MediaPlayerFailedEventArgs& error,
+    bool opened, const std::shared_ptr<std::atomic<HRESULT>>& failure) noexcept {
+  try {
+    const auto category = static_cast<int>(error.Error());
+    const auto code = static_cast<HRESULT>(error.ExtendedErrorCode());
+    HRESULT empty = S_OK;
+    if (failure)
+      failure->compare_exchange_strong(empty, opened || SUCCEEDED(code) ? E_FAIL : code);
+    std::fprintf(stderr,
+                 "WINDOWS_PREVIEW_MEDIA_FAILED opened=%d category=%d hresult=0x%08lX\n",
+                 opened ? 1 : 0, category, static_cast<unsigned long>(code));
+  } catch (...) {
+    HRESULT empty = S_OK;
+    if (failure) failure->compare_exchange_strong(empty, E_FAIL);
+    std::fprintf(stderr, "WINDOWS_PREVIEW_MEDIA_FAILED opened=%d detail=unavailable\n",
+                 opened ? 1 : 0);
+  }
+}
+#endif
 }  // namespace
+
+#ifdef NONET_MONITOR_PREVIEW_FIXTURE
+void MonitorPreviewPlayer::ResetFixtureMediaFailure() {
+  std::atomic_store(&fixture_media_failure, std::make_shared<std::atomic<HRESULT>>(S_OK));
+}
+HRESULT MonitorPreviewPlayer::FixtureMediaFailure() noexcept {
+  const auto failure = std::atomic_load(&fixture_media_failure);
+  return failure ? failure->load() : E_UNEXPECTED;
+}
+#endif
 
 struct MonitorPreviewPlayer::Impl {
   Impl(Wake wake, CloseGate gate)
@@ -199,11 +238,19 @@ HRESULT MonitorPreviewPlayer::Open(IMFByteStream* file, bool video) noexcept {
       events->Notify();
     });
     self.ended_registered = true;
-    self.failed = self.player.MediaFailed([events](auto&&, auto&&) noexcept {
-      if (!events->live.load()) return;
-      events->failed.store(true);
-      events->Notify();
-    });
+    self.failed = self.player.MediaFailed(
+        [events
+#ifdef NONET_MONITOR_PREVIEW_FIXTURE
+         , observation = std::atomic_load(&fixture_media_failure)
+#endif
+        ](auto&&, [[maybe_unused]] const auto& error) noexcept {
+          if (!events->live.load()) return;
+#ifdef NONET_MONITOR_PREVIEW_FIXTURE
+          ReportFixtureMediaFailure(error, events->opened.load(), observation);
+#endif
+          events->failed.store(true);
+          events->Notify();
+        });
     self.failed_registered = true;
     self.device = MediaDevice::DefaultAudioRenderDeviceChanged(
         [events](auto&&, auto&&) noexcept {
@@ -274,6 +321,20 @@ HRESULT MonitorPreviewPlayer::Seek(std::int64_t position_us) noexcept {
     return self.error = Failure();
   }
 }
+HRESULT MonitorPreviewPlayer::SetRate(std::int32_t percent) noexcept {
+  auto& self = *impl_;
+  if (!self.OnThread()) return RPC_E_WRONG_THREAD;
+  if (!self.Ready() || self.video || percent < 50 || percent > 200)
+    return MF_E_INVALIDREQUEST;
+  try {
+    const auto session = self.player.PlaybackSession();
+    const auto rate = static_cast<double>(percent) / 100.0;
+    session.PlaybackRate(rate);
+    return session.PlaybackRate() == rate ? S_OK : MF_E_INVALIDREQUEST;
+  } catch (...) {
+    return self.error = Failure();
+  }
+}
 HRESULT MonitorPreviewPlayer::State(MonitorPreviewState* result) noexcept {
   auto& self = *impl_;
   if (!self.OnThread()) return RPC_E_WRONG_THREAD;
@@ -289,6 +350,10 @@ HRESULT MonitorPreviewPlayer::State(MonitorPreviewState* result) noexcept {
                       session.PlaybackState() == MediaPlaybackState::Playing;
     result->completed = self.events->ended.load();
     result->position_us = session.Position().count() / 10;
+    const auto rate = session.PlaybackRate();
+    result->rate_percent = rate >= 0.5 && rate <= 2.0
+        ? static_cast<std::int32_t>(std::lround(rate * 100.0))
+        : 0;
     return S_OK;
   } catch (...) {
     return self.error = Failure();

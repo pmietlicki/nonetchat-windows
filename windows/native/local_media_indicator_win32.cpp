@@ -76,13 +76,7 @@ class WindowsMediaPlatform final : public LocalMediaIndicatorPlatform {
     return window == window_;
   }
   bool Foreground() const override {
-    if (!UnlockedDesktop() || !IsWindowVisible(window_) ||
-        !IsWindowEnabled(window_) || IsIconic(window_))
-      return false;
-    const HWND foreground = GetForegroundWindow();
-    // An owned picker is not the application's visible Flutter page.
-    return foreground == window_ ||
-           (foreground && GetAncestor(foreground, GA_ROOT) == window_);
+    return WindowsMediaForeground(window_);
   }
 
   bool Present(const LocalMediaIndicatorView& view) override {
@@ -226,6 +220,70 @@ class WindowsMediaPlatform final : public LocalMediaIndicatorPlatform {
 };
 
 }  // namespace
+
+bool WindowsMediaForeground(HWND window) noexcept {
+  if (!window || !UnlockedDesktop() || !IsWindowVisible(window) ||
+      !IsWindowEnabled(window) || IsIconic(window)) return false;
+  const HWND foreground = GetForegroundWindow();
+  // An owned picker is not the application's visible Flutter page.
+  return foreground == window ||
+         (foreground && GetAncestor(foreground, GA_ROOT) == window);
+}
+
+bool RestoreRequestWindow(HWND window,
+                          const RequestWindowEffects& effects) noexcept {
+  try {
+    if (!window || !effects.unlocked() || !effects.same_instance())
+      return false;
+    const auto before = effects.state(window);
+    // Only a visible, enabled, minimized window is restored; a hidden or
+    // already restored window is left strictly untouched.
+    if (!before.owned || !before.enabled || !before.visible || !before.iconic)
+      return false;
+    // ShowWindow reports the previous visibility, not the restoration result,
+    // and may reenter: desktop and instance identity are revalidated before
+    // any further action.
+    effects.show(window, SW_RESTORE);
+    if (!effects.unlocked() || !effects.same_instance()) return false;
+    const auto after = effects.state(window);
+    if (!after.owned || !after.enabled || !after.visible || after.iconic)
+      return false;
+    if (after.foreground == window) return true;
+    return effects.activate(window);
+  } catch (...) {
+    return false;
+  }
+}
+
+bool RestoreRequestWindow(HWND window,
+                          const std::function<bool()>& same_instance) noexcept {
+  try {
+    const RequestWindowEffects effects{
+        [] { return UnlockedDesktop(); },
+        same_instance,
+        [](HWND candidate) {
+          DWORD process = 0;
+          return RequestWindowState{
+              IsWindow(candidate) != FALSE &&
+                  GetWindowThreadProcessId(candidate, &process) != 0 &&
+                  process == GetCurrentProcessId(),
+              IsWindowEnabled(candidate) != FALSE,
+              IsWindowVisible(candidate) != FALSE,
+              IsIconic(candidate) != FALSE,
+              GetForegroundWindow()};
+        },
+        [](HWND candidate, int command) {
+          // Previous visibility only; the core ignores this return value.
+          return ShowWindow(candidate, command) != FALSE;
+        },
+        [](HWND candidate) {
+          return SetForegroundWindow(candidate) != FALSE;
+        }};
+    return RestoreRequestWindow(window, effects);
+  } catch (...) {
+    return false;
+  }
+}
 
 std::unique_ptr<LocalMediaIndicatorPlatform> MakeWindowsLocalMediaPlatform(
     HWND window, int icon_resource) noexcept {

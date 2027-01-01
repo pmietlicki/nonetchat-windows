@@ -14,6 +14,7 @@ namespace nonet {
 struct MonitorPreviewState {
   bool ready = false, playing = false, completed = false, failed = false;
   std::int64_t position_us = 0, duration_us = 0;
+  std::int32_t rate_percent = 100;
 };
 enum class MonitorPreviewResource { player, source, stream, video_surface };
 
@@ -31,12 +32,17 @@ class MonitorPreviewPlayer final {
   MonitorPreviewPlayer& operator=(const MonitorPreviewPlayer&) = delete;
   static bool Supported() noexcept;
   static bool VideoSupported() noexcept;
+#ifdef NONET_MONITOR_PREVIEW_FIXTURE
+  static void ResetFixtureMediaFailure();
+  static HRESULT FixtureMediaFailure() noexcept;
+#endif
   HRESULT Open(IMFByteStream* owned_file, bool video = false) noexcept;
   // S_FALSE means no new native frame event; it grants no image proof.
   HRESULT Frame(MonitorPreviewFrame*) noexcept;
   HRESULT Play() noexcept;
   HRESULT Pause() noexcept;
   HRESULT Seek(std::int64_t position_us) noexcept;
+  HRESULT SetRate(std::int32_t percent) noexcept;
   HRESULT State(MonitorPreviewState* result) noexcept;
   // S_OK is the positive release proof. A failure retains the same resources;
   // another Close retries only the resources not yet positively closed.

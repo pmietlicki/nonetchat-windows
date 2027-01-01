@@ -81,7 +81,8 @@ struct LocalMediaIndicator::Impl : std::enable_shared_from_this<Impl> {
       : platform_(std::move(platform)),
         ownership_([this] { return platform_->Now(); },
                    [this] {
-                     return normal_mode_ && !closing_requested_ && !detached_;
+                     return (normal_mode_ || memo_.has_value()) &&
+                            !closing_requested_ && !detached_;
                    },
                    [this] { return platform_->Foreground(); }),
         ui_thread_(GetCurrentThreadId()) {}
@@ -162,7 +163,8 @@ struct LocalMediaIndicator::Impl : std::enable_shared_from_this<Impl> {
 
   Owner::Key Binding(const Map& args) const {
     const auto snapshot = ownership_.snapshot();
-    Require(snapshot && snapshot->key.token() == String(args, "token") &&
+    Require(snapshot && snapshot->role != Owner::Role::kVoiceMemo &&
+            snapshot->key.token() == String(args, "token") &&
             snapshot->key.account() == Text(String(args, "account")));
     return snapshot->key;
   }
@@ -196,7 +198,10 @@ struct LocalMediaIndicator::Impl : std::enable_shared_from_this<Impl> {
       // reentrant engine retirement may clear channel_, so retain that object
       // for the full synchronous send without admitting another callback.
       const auto channel = channel_;
-      if (!detached_ && ownership_.Matches(key) && channel) {
+      if (!detached_ && ownership_.Matches(key) && memo_) {
+        const auto stop = memo_->stop;
+        if (stop) stop();
+      } else if (!detached_ && ownership_.Matches(key) && channel) {
         Map binding{{Value("token"), Value(key.token())},
                     {Value("account"), Value(Utf8(key.account()))}};
         channel->InvokeMethod("stop",
@@ -245,11 +250,86 @@ struct LocalMediaIndicator::Impl : std::enable_shared_from_this<Impl> {
     if (!ownership_.Matches(key)) return true;
     if (!removed || !ownership_.ConfirmReleased(key)) return false;
     base_.reset();
+    memo_.reset();
     recording_body_.reset();
     recording_kind_.reset();
     recording_presented_ = false;
     RecordingChanged();
     return true;
+  }
+
+  std::optional<Owner::Key> MemoKey(const LocalVoiceMemoIndicator& memo) const {
+    if (GetCurrentThreadId() != ui_thread_ || !memo_ ||
+        memo_->file != memo.file) return std::nullopt;
+    const auto snapshot = ownership_.snapshot();
+    if (!snapshot || snapshot->role != Owner::Role::kVoiceMemo ||
+        snapshot->key.token() != memo.token ||
+        snapshot->key.account() != Text(memo.account)) return std::nullopt;
+    return snapshot->key;
+  }
+
+  bool PresentMemo(const LocalVoiceMemoIndicator& memo,
+                   std::function<void()> stop) {
+    if (GetCurrentThreadId() != ui_thread_ || detached_ || closing_requested_ ||
+        ownership_.has_owner() || memo_ || !stop || !Owner::ValidToken(memo.file))
+      return false;
+    Operation operation(*this);
+    auto account = Text(memo.account);
+    LocalMediaIndicatorView copy;
+    copy.title = Text(memo.title);
+    copy.body = Text(memo.preparing);
+    copy.stop = Text(memo.finish);
+    copy.stopping = Text(memo.finishing);
+    copy.right_to_left = memo.right_to_left;
+    memo_.emplace(MemoPresentation{memo.file, Text(memo.recording),
+                                   Text(memo.paused), std::move(stop)});
+    std::optional<Owner::Key> key;
+    try {
+      key = ownership_.Reserve(memo.token, std::move(account), Owner::Role::kVoiceMemo);
+    } catch (...) {
+      memo_.reset();
+      throw;
+    }
+    if (!key) {
+      memo_.reset();
+      return false;
+    }
+    copy.id = key->native_id();
+    base_ = copy;
+    return platform_->Present(copy) &&
+           ownership_.ConfirmPresentation(*key) && PresentAndCurrent(*key);
+  }
+
+  bool MemoForeground(const LocalVoiceMemoIndicator& memo) {
+    const auto key = MemoKey(memo);
+    return key && platform_->Foreground() && PresentAndCurrent(*key) &&
+           platform_->Foreground() && ownership_.Current(*key);
+  }
+
+  bool UpdateMemo(const LocalVoiceMemoIndicator& memo,
+                  LocalMediaIndicator::MemoState state) {
+    const auto key = MemoKey(memo);
+    if (!key || !PresentAndCurrent(*key)) return false;
+    Operation operation(*this);
+    const auto snapshot = ownership_.snapshot();
+    if (!snapshot->active &&
+        (!ownership_.ReserveCapture(*key) || !ownership_.Activate(*key)))
+      return false;
+    base_->body = state == LocalMediaIndicator::MemoState::recording
+                      ? memo_->recording
+                      : memo_->paused;
+    const auto copy = Render(*key);
+    if (platform_->Update(copy) && PresentAndCurrent(*key) &&
+        ownership_.Current(*key)) return true;
+    Stop(*key);
+    return false;
+  }
+
+  bool ReleaseMemo(const LocalVoiceMemoIndicator& memo) {
+    const auto key = MemoKey(memo);
+    if (!key) return true;
+    Operation operation(*this);
+    return FinishRelease(*key);
   }
 
   void Dispatch(const Call& call, std::unique_ptr<Reply> reply) noexcept {
@@ -279,7 +359,7 @@ struct LocalMediaIndicator::Impl : std::enable_shared_from_this<Impl> {
           call.arguments() ? std::get_if<Map>(call.arguments()) : nullptr;
       Require(args != nullptr);
       if (method == "present") {
-        Require(!closing_requested_ && !ownership_.snapshot() &&
+        Require(!closing_requested_ && !ownership_.snapshot() && !memo_ &&
                 Boolean(*args, "normalMode"));
         LocalMediaIndicatorView copy;
         copy.title = Text(String(*args, "title"));
@@ -462,6 +542,10 @@ struct LocalMediaIndicator::Impl : std::enable_shared_from_this<Impl> {
     try {
       const auto snapshot = ownership_.snapshot();
       if (snapshot) {
+        if (snapshot->role == Owner::Role::kVoiceMemo) {
+          finalizing_ = false;
+          return;  // Engine closure has no authority over the memo worker.
+        }
         // Only the runner's post-engine hook has this postcondition. No
         // received control or normal release may skip a recording nonce.
         if (snapshot->recording) {
@@ -486,6 +570,12 @@ struct LocalMediaIndicator::Impl : std::enable_shared_from_this<Impl> {
   std::shared_ptr<flutter::MethodChannel<Value>> channel_;
   std::optional<LocalMediaIndicatorView> base_;
   std::optional<std::u16string> recording_body_;
+  struct MemoPresentation {
+    std::string file;
+    std::u16string recording, paused;
+    std::function<void()> stop;
+  };
+  std::optional<MemoPresentation> memo_;
   std::size_t operations_ = 0;
   bool normal_mode_ = false, closing_requested_ = false, close_posted_ = false;
   bool notifying_stop_ = false, detached_ = false, engine_closed_ = false,
@@ -516,6 +606,28 @@ std::optional<LRESULT> LocalMediaIndicator::HandleWindowMessage(
     HWND window, UINT message, WPARAM wparam, LPARAM lparam) noexcept {
   const auto impl = impl_;
   return impl ? impl->Message(window, message, wparam, lparam) : std::nullopt;
+}
+bool LocalMediaIndicator::PresentMemo(const LocalVoiceMemoIndicator& memo,
+                                      std::function<void()> stop) noexcept {
+  const auto impl = impl_;
+  try { return impl && impl->PresentMemo(memo, std::move(stop)); }
+  catch (...) { return false; }
+}
+bool LocalMediaIndicator::MemoForeground(const LocalVoiceMemoIndicator& memo) noexcept {
+  const auto impl = impl_;
+  try { return impl && impl->MemoForeground(memo); }
+  catch (...) { return false; }
+}
+bool LocalMediaIndicator::UpdateMemo(const LocalVoiceMemoIndicator& memo,
+                                     MemoState state) noexcept {
+  const auto impl = impl_;
+  try { return impl && impl->UpdateMemo(memo, state); }
+  catch (...) { return false; }
+}
+bool LocalMediaIndicator::ReleaseMemo(const LocalVoiceMemoIndicator& memo) noexcept {
+  const auto impl = impl_;
+  try { return impl && impl->ReleaseMemo(memo); }
+  catch (...) { return false; }
 }
 void LocalMediaIndicator::DetachBeforeEngineClose() noexcept {
   const auto impl = impl_;

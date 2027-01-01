@@ -503,6 +503,11 @@ bool MonitorFragmentStream::quota_prefix() const noexcept {
   return GetCurrentThreadId() == impl_->thread && impl_->closed &&
          impl_->state && impl_->state->prefix && !impl_->state->hard_error;
 }
+std::uint64_t MonitorFragmentStream::closed_bytes() const noexcept {
+  const auto& self = *impl_;
+  return GetCurrentThreadId() == self.thread && self.closed && self.state
+             ? self.state->physical_end : 0;
+}
 fmp4::Stop MonitorFragmentStream::limit() const noexcept {
   return GetCurrentThreadId() == impl_->thread && impl_->state
              ? impl_->state->admission.stop()

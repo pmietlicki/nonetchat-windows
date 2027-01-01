@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -27,6 +28,12 @@ struct LocalMediaIndicatorEvent {
   enum class Kind { kHandled, kOpen, kStop, kLost };
   Kind kind;
   std::uint16_t id;
+};
+
+struct LocalVoiceMemoIndicator {
+  std::string token, account, file;
+  std::string title, preparing, recording, paused, finish, finishing;
+  bool right_to_left = false;
 };
 
 // Injected OS boundary. No implementation may acquire media, grant permission,
@@ -52,6 +59,30 @@ class LocalMediaIndicatorPlatform {
 
 std::unique_ptr<LocalMediaIndicatorPlatform> MakeWindowsLocalMediaPlatform(
     HWND window, int icon_resource) noexcept;
+bool WindowsMediaForeground(HWND window) noexcept;
+
+struct RequestWindowState {
+  bool owned;
+  bool enabled;
+  bool visible;
+  bool iconic;
+  HWND foreground;
+};
+
+struct RequestWindowEffects {
+  std::function<bool()> unlocked;
+  std::function<bool()> same_instance;
+  std::function<RequestWindowState(HWND)> state;
+  std::function<bool(HWND, int)> show;
+  std::function<bool(HWND)> activate;
+};
+
+bool RestoreRequestWindow(HWND window,
+                          const RequestWindowEffects& effects) noexcept;
+// |same_instance| reports that the original channel instance is still alive
+// (lifetime token); process ownership alone cannot detect a reused HWND.
+bool RestoreRequestWindow(HWND window,
+                          const std::function<bool()>& same_instance) noexcept;
 
 // One bridge per Flutter engine/window. Neither a notification nor a received
 // control can start capture. Window close first asks the existing Dart owner to
@@ -69,6 +100,12 @@ class LocalMediaIndicator final {
   std::optional<LRESULT> HandleWindowMessage(HWND window, UINT message,
                                              WPARAM wparam,
                                              LPARAM lparam) noexcept;
+  enum class MemoState { recording, paused };
+  bool PresentMemo(const LocalVoiceMemoIndicator&, std::function<void()> stop) noexcept;
+  bool MemoForeground(const LocalVoiceMemoIndicator&) noexcept;
+  bool UpdateMemo(const LocalVoiceMemoIndicator&, MemoState) noexcept;
+  // The recorder calls this only after its original input and writer drain.
+  bool ReleaseMemo(const LocalVoiceMemoIndicator&) noexcept;
   void DetachBeforeEngineClose() noexcept;
   void ReleaseAfterEngineClose() noexcept;
 

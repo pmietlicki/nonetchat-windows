@@ -115,6 +115,33 @@ std::wstring MonitorRecordingSupportDirectory() noexcept {
   }
 }
 
+MonitorRecordingMemoLoan::MonitorRecordingMemoLoan(
+    std::string account, std::string binding, std::uint64_t budget)
+    : account(std::move(account)), binding(std::move(binding)), budget(budget) {}
+
+MonitorRecordingMemoLoan::~MonitorRecordingMemoLoan() { Close(); }
+
+HRESULT MonitorRecordingMemoLoan::Duplicate(HANDLE original) noexcept {
+  if (lock_ || !original || original == INVALID_HANDLE_VALUE ||
+      !LowerHex(account) || !LowerHex(binding) || !budget ||
+      budget > fmp4::AudioAdmission::max_bytes)
+    return E_INVALIDARG;
+  const auto process = GetCurrentProcess();
+  HANDLE duplicate = nullptr;
+  if (!DuplicateHandle(process, original, process, &duplicate,
+                       FILE_READ_ATTRIBUTES, FALSE, 0))
+    return LastError();
+  lock_ = duplicate;
+  return S_OK;
+}
+
+HRESULT MonitorRecordingMemoLoan::Close() noexcept {
+  if (!lock_) return S_OK;
+  if (!CloseHandle(lock_)) return LastError();
+  lock_ = nullptr;
+  return S_OK;
+}
+
 MonitorRecordingFile::MonitorRecordingFile(
     std::wstring support, MonitorFragmentStream::LimitCallback on_limit)
     : thread_(GetCurrentThreadId()),
@@ -182,13 +209,16 @@ HRESULT MonitorRecordingFile::PinFile(const std::wstring& path, bool marker) {
 }
 
 HRESULT MonitorRecordingFile::CheckMarker(const std::string& account,
-                                          const std::string& id) {
+                                          const std::string& id,
+                                          const MonitorRecordingMemoLoan* memo) {
   const bool video = container_ == MonitorRecordingContainer::audio_video_mp4;
+  const char* version = memo ? "3" : video ? "2" : "1";
+  const char* purpose = memo ? "\",\"purpose\":\"voiceMemo"
+                            : video ? "\",\"kind\":\"audioVideo\",\"container\":\"mp4"
+                                    : "";
   const auto prefix =
-      std::string("{\"version\":") + (video ? "2" : "1") + ",\"account\":\"" +
-      account + "\",\"id\":\"" + id +
-      (video ? "\",\"kind\":\"audioVideo\",\"container\":\"mp4\",\"binding\":\""
-             : "\",\"binding\":\"");
+      std::string("{\"version\":") + version + ",\"account\":\"" +
+      account + "\",\"id\":\"" + id + purpose + "\",\"binding\":\"";
   const std::string suffix = "\"}";
   const auto expected = prefix.size() + 64 + suffix.size();
   LARGE_INTEGER length{};
@@ -201,7 +231,8 @@ HRESULT MonitorRecordingFile::CheckMarker(const std::string& account,
     return LastError();
   if (read != bytes.size() || bytes.compare(0, prefix.size(), prefix) != 0 ||
       bytes.compare(prefix.size() + 64, suffix.size(), suffix) != 0 ||
-      !LowerHex(bytes.substr(prefix.size(), 64)))
+      !LowerHex(bytes.substr(prefix.size(), 64)) ||
+      (memo && bytes.compare(prefix.size(), 64, memo->binding) != 0))
     return E_ACCESSDENIED;
   return S_OK;
 }
@@ -209,7 +240,8 @@ HRESULT MonitorRecordingFile::CheckMarker(const std::string& account,
 HRESULT MonitorRecordingFile::Open(
     const std::wstring& requested, const std::string& id, bool read,
     bool stream, std::uint64_t byte_budget,
-    MonitorRecordingContainer container) noexcept {
+    MonitorRecordingContainer container,
+    const MonitorRecordingMemoLoan* memo) noexcept {
   if (GetCurrentThreadId() != thread_) return RPC_E_WRONG_THREAD;
   if (attempted_ || closed_) return MF_E_INVALIDREQUEST;
   attempted_ = true;
@@ -219,6 +251,9 @@ HRESULT MonitorRecordingFile::Open(
   container_ = container;
   if (!read && (!byte_budget || byte_budget > fmp4::AudioAdmission::max_bytes))
     return E_INVALIDARG;
+  if (memo && (container != MonitorRecordingContainer::audio_m4a ||
+               !memo->lock_ || (!read && byte_budget != memo->budget)))
+    return E_ACCESSDENIED;
   try {
     // App root + three private directories + marker + optional read pin.
     // Allocate before acquiring any HANDLE so insertion cannot lose an owner.
@@ -245,6 +280,19 @@ HRESULT MonitorRecordingFile::Open(
     const auto file = std::filesystem::path(supplied);
     const auto account = file.parent_path().parent_path().filename().string();
     if (!LowerHex(account)) return E_ACCESSDENIED;
+    if (memo) {
+      if (memo->account != account || GetFileType(memo->lock_) != FILE_TYPE_DISK)
+        return E_ACCESSDENIED;
+      BY_HANDLE_FILE_INFORMATION info{};
+      if (!GetFileInformationByHandle(memo->lock_, &info)) return LastError();
+      const auto expected = std::filesystem::path(canonical) /
+          (L".NoNetChatRecordings_" +
+           std::wstring(account.begin(), account.end()) + L".lock");
+      if ((info.dwFileAttributes &
+           (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+          info.nNumberOfLinks != 1 || FinalPath(memo->lock_) != expected.wstring())
+        return E_ACCESSDENIED;
+    }
     const auto root = std::filesystem::path(canonical) / L"NoNetChatRecordings";
     const auto account_root =
         root / std::wstring(account.begin(), account.end());
@@ -268,11 +316,13 @@ HRESULT MonitorRecordingFile::Open(
     }
     auto hr = PinFile((directory / L".owner").wstring(), true);
     if (FAILED(hr)) return hr;
-    hr = CheckMarker(account, id);
+    hr = CheckMarker(account, id, memo);
     if (FAILED(hr)) return hr;
     if (read) {
       hr = PinFile(path_, false);
       if (FAILED(hr)) return hr;
+      if (memo && (!read_bytes_ || read_bytes_ > memo->budget))
+        return E_ACCESSDENIED;
     }
     if (!stream) {
       if (read) read_ready_ = true;
@@ -309,8 +359,10 @@ HRESULT MonitorRecordingFile::Open(
 
 HRESULT MonitorRecordingFile::Create(const std::wstring& path,
                                      const std::string& id,
-                                     std::uint64_t byte_budget) noexcept {
-  return Open(path, id, false, true, byte_budget);
+                                     std::uint64_t byte_budget,
+                                     const MonitorRecordingMemoLoan* memo) noexcept {
+  return Open(path, id, false, true, byte_budget,
+              MonitorRecordingContainer::audio_m4a, memo);
 }
 HRESULT MonitorRecordingFile::PrepareAv(const std::wstring& path,
                                         const std::string& id,
@@ -333,8 +385,9 @@ HRESULT MonitorRecordingFile::StartAv(std::uint64_t audio_start,
 }
 HRESULT MonitorRecordingFile::Read(const std::wstring& path,
                                    const std::string& id,
-                                   MonitorRecordingContainer kind) noexcept {
-  return Open(path, id, true, true, 0, kind);
+                                   MonitorRecordingContainer kind,
+                                   const MonitorRecordingMemoLoan* memo) noexcept {
+  return Open(path, id, true, true, 0, kind, memo);
 }
 HRESULT MonitorRecordingFile::PinRead(const std::wstring& path,
                                       const std::string& id,
@@ -354,6 +407,9 @@ HRESULT MonitorRecordingFile::failure() const noexcept {
 bool MonitorRecordingFile::quota_prefix() const noexcept {
   return av_writer_ ? av_writer_->quota_prefix()
                     : writer_ && writer_->quota_prefix();
+}
+std::uint64_t MonitorRecordingFile::closed_audio_bytes() const noexcept {
+  return writer_ ? writer_->closed_bytes() : 0;
 }
 fmp4::Stop MonitorRecordingFile::limit() const noexcept {
   return av_writer_ ? av_writer_->limit()

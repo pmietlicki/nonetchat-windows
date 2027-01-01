@@ -150,6 +150,32 @@ set(NONET_BLE_SUBSCRIPTIONS_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../native/ble_subs
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NONET_BLE_SUBSCRIPTIONS_SOURCE}")
 file(READ "${NONET_BLE_SUBSCRIPTIONS_SOURCE}" NONET_BLE_SUBSCRIPTIONS)
 set(NONET_BLE_PATCHED "${NONET_BLE_PREFIX}${NONET_BLE_SUBSCRIPTIONS}\n${NONET_BLE_SUFFIX}")
+# Same rule for the advertising status, also raised on a worker: only the UI
+# thread takes peripheral_mutex_, and it checks the state it has right now.
+nonet_ble_replace(NONET_BLE_PATCHED [=[  std::lock_guard<std::mutex> lock(peripheral_mutex_);
+  if (ArePeripheralAdvertisingTargetsStarted()) {
+    PostPeripheralReport(
+        [](UniversalBlePeripheralCallback *peripheral_channel) {
+          peripheral_channel->OnAdvertisingStateChange(
+              PeripheralAdvertisingState::kAdvertising, nullptr,
+              SuccessCallback, ErrorCallback);
+        });
+  }
+}]=] [=[  ui_thread_handler_.Post([this] {
+    try {
+      {
+        std::lock_guard<std::mutex> lock(peripheral_mutex_);
+        if (!ArePeripheralAdvertisingTargetsStarted())
+          return;
+      }
+      peripheral_callback_channel_->OnAdvertisingStateChange(
+          PeripheralAdvertisingState::kAdvertising, nullptr, SuccessCallback,
+          ErrorCallback);
+    } catch (...) {
+      log_and_swallow_unknown("Peripheral advertising status");
+    }
+  });
+}]=])
 nonet_ble_replace(NONET_BLE_PATCHED [=[  callback_operations_.Close();
   initialization_operations_.Close();]=] [=[  BeginNotificationShutdown();
   initialization_operations_.Close();]=])

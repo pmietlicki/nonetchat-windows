@@ -1,8 +1,13 @@
 {
   "files": {
     "native/fmp4_audio_admission.h": {
-      "sha256": "447bd10f5a3b3461a7a64fd2ebf62cae98348c664bbb02f8b78c535d3e765277",
-      "sourceSha256": "447bd10f5a3b3461a7a64fd2ebf62cae98348c664bbb02f8b78c535d3e765277",
+      "sha256": "a8c20f5c829cc4533cb0d9057f877f179451de25228bc221ea15301bf51ae4b8",
+      "sourceSha256": "a8c20f5c829cc4533cb0d9057f877f179451de25228bc221ea15301bf51ae4b8",
+      "transform": "copy"
+    },
+    "native/fmp4_audio_recovery.h": {
+      "sha256": "e48f5cd87b8ca3ad4a823c54abe974e2cd6e5cb2bf8e08191956557b21d38530",
+      "sourceSha256": "e48f5cd87b8ca3ad4a823c54abe974e2cd6e5cb2bf8e08191956557b21d38530",
       "transform": "copy"
     },
     "native/fmp4_av_admission.h": {
@@ -11,13 +16,13 @@
       "transform": "copy"
     },
     "native/local_media_async_host.h": {
-      "sha256": "129de5c0df6f0718fe89454a9a3a3653081f48f7b7d7554cb7f1edbc66b15a1d",
-      "sourceSha256": "129de5c0df6f0718fe89454a9a3a3653081f48f7b7d7554cb7f1edbc66b15a1d",
+      "sha256": "bfc80c0f1b5d6ef3e76deca00a0b29e9badd4f903af843261d30a1bf28c5f30d",
+      "sourceSha256": "bfc80c0f1b5d6ef3e76deca00a0b29e9badd4f903af843261d30a1bf28c5f30d",
       "transform": "copy"
     },
     "native/local_media_ownership.h": {
-      "sha256": "4da7dc6ee31149171eba7be3d60158f212a5eb05f9f8a08982918c8b7346cddf",
-      "sourceSha256": "4da7dc6ee31149171eba7be3d60158f212a5eb05f9f8a08982918c8b7346cddf",
+      "sha256": "da326458bc3ebb33b4e6f526abc66438bfaa344882002750ee3f21a3eb2f30c4",
+      "sourceSha256": "da326458bc3ebb33b4e6f526abc66438bfaa344882002750ee3f21a3eb2f30c4",
       "transform": "copy"
     },
     "native/local_pcm_queue.h": {
@@ -31,8 +36,8 @@
       "transform": "copy"
     },
     "tool/cmake/local_media_plugins.cmake": {
-      "sha256": "7aebd35c3baf307de5f5e814a5f2129de6cdc10db9f569a753f2d800488d8fb9",
-      "sourceSha256": "7aebd35c3baf307de5f5e814a5f2129de6cdc10db9f569a753f2d800488d8fb9",
+      "sha256": "a90fc7f61a88a437517dc07e53f07e93b50d0c28703528fe267fce344b133df6",
+      "sourceSha256": "a90fc7f61a88a437517dc07e53f07e93b50d0c28703528fe267fce344b133df6",
       "transform": "copy"
     },
     "tool/cmake/webrtc_sdk.cmake": {
@@ -56,8 +61,8 @@
       "transform": "copy"
     },
     "windows/CMakeLists.txt": {
-      "sha256": "4c363b2bd3099ea1a2a291bbb7bf038af543ae116766de9313bb0178af23d15a",
-      "sourceSha256": "4c363b2bd3099ea1a2a291bbb7bf038af543ae116766de9313bb0178af23d15a",
+      "sha256": "85f7144ecfa38e48a7fee8b481f4f6cf9eec9871fe4d896380c2cd72d019532b",
+      "sourceSha256": "85f7144ecfa38e48a7fee8b481f4f6cf9eec9871fe4d896380c2cd72d019532b",
       "transform": "copy"
     },
     "windows/cmake/bonsoir_compat.cmake": {
@@ -71,8 +76,8 @@
       "transform": "copy"
     },
     "windows/cmake/universal_ble_compat.cmake": {
-      "sha256": "529f3c17e50188955a2813b5bb9ed48f169d2e421e3c4309f5054e9c7d9bb050",
-      "sourceSha256": "529f3c17e50188955a2813b5bb9ed48f169d2e421e3c4309f5054e9c7d9bb050",
+      "sha256": "d1c3957aa8522d1b345b3a6f191e10168b539a95fd2514b1b0f78f974261bd86",
+      "sourceSha256": "d1c3957aa8522d1b345b3a6f191e10168b539a95fd2514b1b0f78f974261bd86",
       "transform": "copy"
     },
     "windows/flutter/CMakeLists.txt": {
@@ -81,8 +86,8 @@
       "transform": "copy"
     },
     "windows/flutter/generated_plugin_registrant.cc": {
-      "sha256": "06292d234ea573ca5b626175272c737b6ce638ff37c1e86229ec8092449bcfce",
-      "sourceSha256": "06292d234ea573ca5b626175272c737b6ce638ff37c1e86229ec8092449bcfce",
+      "sha256": "ea52cb0ffea4e66d35d6240bcfda2219812fbdebfd1f6e040b42a3a754eef709",
+      "sourceSha256": "ea52cb0ffea4e66d35d6240bcfda2219812fbdebfd1f6e040b42a3a754eef709",
       "transform": "copy"
     },
     "windows/flutter/generated_plugin_registrant.h": {
@@ -91,8 +96,8 @@
       "transform": "copy"
     },
     "windows/flutter/generated_plugins.cmake": {
-      "sha256": "f5fe227919901f7c42570f3377206d4a57a0254c405d7c96f32eaf353a26d4c1",
-      "sourceSha256": "f5fe227919901f7c42570f3377206d4a57a0254c405d7c96f32eaf353a26d4c1",
+      "sha256": "976467c7143db35c59fd1533660a9a92f42bf3726cefdb2ef085e90117b43a90",
+      "sourceSha256": "976467c7143db35c59fd1533660a9a92f42bf3726cefdb2ef085e90117b43a90",
       "transform": "copy"
     },
     "windows/native/ble_cleanup.h": {
@@ -111,8 +116,8 @@
       "transform": "copy"
     },
     "windows/native/ble_subscriptions.cpp.inc": {
-      "sha256": "c277c3cc1d2a71e40b192b11bd9374a5e7695b3834e497fe8e0570a76ce2240c",
-      "sourceSha256": "c277c3cc1d2a71e40b192b11bd9374a5e7695b3834e497fe8e0570a76ce2240c",
+      "sha256": "26b5d73dbbfb441787f535a5e7db36d09bbcd98528f11f6984536cbe5c20b3ac",
+      "sourceSha256": "26b5d73dbbfb441787f535a5e7db36d09bbcd98528f11f6984536cbe5c20b3ac",
       "transform": "copy"
     },
     "windows/native/engine_lifetime_messenger.h": {
@@ -121,18 +126,18 @@
       "transform": "copy"
     },
     "windows/native/local_media_indicator.cpp": {
-      "sha256": "70c1ca7127fd257fa61cbb64d84110ca601b1abf89ddb94a08dcf785bf930a05",
-      "sourceSha256": "70c1ca7127fd257fa61cbb64d84110ca601b1abf89ddb94a08dcf785bf930a05",
+      "sha256": "db49f453d0040a41b6cbbb61b658d76e75def316f383fd3f25c204e014e1ce09",
+      "sourceSha256": "db49f453d0040a41b6cbbb61b658d76e75def316f383fd3f25c204e014e1ce09",
       "transform": "copy"
     },
     "windows/native/local_media_indicator.h": {
-      "sha256": "860c715cd701c35e2c322f6c385befdabe762d4cfcc151b6f86f07c0add19dfe",
-      "sourceSha256": "860c715cd701c35e2c322f6c385befdabe762d4cfcc151b6f86f07c0add19dfe",
+      "sha256": "599abc5f57cf773fc8f166c7b8c8719a973fd8b420f7c741bf685fc676636c5b",
+      "sourceSha256": "599abc5f57cf773fc8f166c7b8c8719a973fd8b420f7c741bf685fc676636c5b",
       "transform": "copy"
     },
     "windows/native/local_media_indicator_win32.cpp": {
-      "sha256": "aac817bcaba40916007a9ec85e705303584071f468fba6ab25fc93c26568cff4",
-      "sourceSha256": "aac817bcaba40916007a9ec85e705303584071f468fba6ab25fc93c26568cff4",
+      "sha256": "0a3df683e35b19603123a802b7ac98d6f0a0f9d347a04ca3aa1670e210859f6e",
+      "sourceSha256": "0a3df683e35b19603123a802b7ac98d6f0a0f9d347a04ca3aa1670e210859f6e",
       "transform": "copy"
     },
     "windows/native/local_notification_ffi_boundary.inc": {
@@ -146,13 +151,13 @@
       "transform": "copy"
     },
     "windows/native/monitor_aac_inspector.cpp": {
-      "sha256": "879fc80fd0fb67c4e9205279d26e05c00c6cfb445ade68b5dbe2e2c7307d9fdf",
-      "sourceSha256": "879fc80fd0fb67c4e9205279d26e05c00c6cfb445ade68b5dbe2e2c7307d9fdf",
+      "sha256": "bf30d807f27fb0dfd5219e96bb91635eaf09c3db4654e4d825253c2c71743023",
+      "sourceSha256": "bf30d807f27fb0dfd5219e96bb91635eaf09c3db4654e4d825253c2c71743023",
       "transform": "copy"
     },
     "windows/native/monitor_aac_inspector.h": {
-      "sha256": "b45ece607754683d8db4bbe18d70874d1af08e3f4717381abcf18c9b667bebfd",
-      "sourceSha256": "b45ece607754683d8db4bbe18d70874d1af08e3f4717381abcf18c9b667bebfd",
+      "sha256": "fa673f704b79519d21cc1822d03c7ee0becb6a9fbaca94476f4603de95a5cc09",
+      "sourceSha256": "fa673f704b79519d21cc1822d03c7ee0becb6a9fbaca94476f4603de95a5cc09",
       "transform": "copy"
     },
     "windows/native/monitor_aac_sink.cpp": {
@@ -211,13 +216,13 @@
       "transform": "copy"
     },
     "windows/native/monitor_fragment_stream.cpp": {
-      "sha256": "19aaed2278243d0465664aac00b783c4218debf592f02fecd47cf66033980ed4",
-      "sourceSha256": "19aaed2278243d0465664aac00b783c4218debf592f02fecd47cf66033980ed4",
+      "sha256": "96dd992585658ccd9e17c5847c22bdea24a9e0025a8110893c7015c42b634cb2",
+      "sourceSha256": "96dd992585658ccd9e17c5847c22bdea24a9e0025a8110893c7015c42b634cb2",
       "transform": "copy"
     },
     "windows/native/monitor_fragment_stream.h": {
-      "sha256": "d93279c18b19caf9323e905cdab53b5f8fb0da698575d39e0e91b2d2aadfb492",
-      "sourceSha256": "d93279c18b19caf9323e905cdab53b5f8fb0da698575d39e0e91b2d2aadfb492",
+      "sha256": "b94d23e1c986e73692c55ed24d8d51b8d916b4284b3ba4366bed546c25c40d6f",
+      "sourceSha256": "b94d23e1c986e73692c55ed24d8d51b8d916b4284b3ba4366bed546c25c40d6f",
       "transform": "copy"
     },
     "windows/native/monitor_media_stream.h": {
@@ -241,13 +246,13 @@
       "transform": "copy"
     },
     "windows/native/monitor_preview_player.cpp": {
-      "sha256": "47381392d3d2129471cec3ff189ab1d54cafad2cd6bcc98ed8264a68ae39ef6c",
-      "sourceSha256": "47381392d3d2129471cec3ff189ab1d54cafad2cd6bcc98ed8264a68ae39ef6c",
+      "sha256": "43f3a2b328e5bfec6d81c3e91b9f25661eac01e0b82d3d191666c25c00e266f3",
+      "sourceSha256": "43f3a2b328e5bfec6d81c3e91b9f25661eac01e0b82d3d191666c25c00e266f3",
       "transform": "copy"
     },
     "windows/native/monitor_preview_player.h": {
-      "sha256": "62717dcb2f69043b3380af196be135ad710f045d9c2db4105cf4accedcfaa13b",
-      "sourceSha256": "62717dcb2f69043b3380af196be135ad710f045d9c2db4105cf4accedcfaa13b",
+      "sha256": "a129ec76f9d6386ba68eade5c8bbebcc80ab6ae22163e3cf2c1ebcd32158ba35",
+      "sourceSha256": "a129ec76f9d6386ba68eade5c8bbebcc80ab6ae22163e3cf2c1ebcd32158ba35",
       "transform": "copy"
     },
     "windows/native/monitor_preview_texture.cpp": {
@@ -301,8 +306,8 @@
       "transform": "copy"
     },
     "windows/native/monitor_recording_bridge.cpp": {
-      "sha256": "15f981dd05efe28efb3358999dda655fe901a893f1fee9f70d1090dd8eeb4773",
-      "sourceSha256": "15f981dd05efe28efb3358999dda655fe901a893f1fee9f70d1090dd8eeb4773",
+      "sha256": "913be479d63684c7e2669a94590e5a3f8ef4e2090914aa948f43e7da930c7e0d",
+      "sourceSha256": "913be479d63684c7e2669a94590e5a3f8ef4e2090914aa948f43e7da930c7e0d",
       "transform": "copy"
     },
     "windows/native/monitor_recording_bridge.h": {
@@ -311,18 +316,18 @@
       "transform": "copy"
     },
     "windows/native/monitor_recording_digest.h": {
-      "sha256": "d7b849676b53548871deb3eeaad2b0cf18a74345145f454f8e3720c2ca06458c",
-      "sourceSha256": "d7b849676b53548871deb3eeaad2b0cf18a74345145f454f8e3720c2ca06458c",
+      "sha256": "90fe7a260dbd16519de53f7544b56fce38d08e2b69fb1d52888b0a968beba0d1",
+      "sourceSha256": "90fe7a260dbd16519de53f7544b56fce38d08e2b69fb1d52888b0a968beba0d1",
       "transform": "copy"
     },
     "windows/native/monitor_recording_file.cpp": {
-      "sha256": "10270e5289f963f2f599597dacd1320ac602e36d6410da129bd4321c622e217c",
-      "sourceSha256": "10270e5289f963f2f599597dacd1320ac602e36d6410da129bd4321c622e217c",
+      "sha256": "4d0e520aded9a56c9fe98a3bfc2209e944fb90b300fce638a9f9bf40a40245f2",
+      "sourceSha256": "4d0e520aded9a56c9fe98a3bfc2209e944fb90b300fce638a9f9bf40a40245f2",
       "transform": "copy"
     },
     "windows/native/monitor_recording_file.h": {
-      "sha256": "9079bc8adbca9a13429c86652913a814f64f3a5a04f607f7c75de0d805e0c394",
-      "sourceSha256": "9079bc8adbca9a13429c86652913a814f64f3a5a04f607f7c75de0d805e0c394",
+      "sha256": "c19c1bb47f5a5b3885a16f0422f7ec362fea12abb490535fd6539169da39c395",
+      "sourceSha256": "c19c1bb47f5a5b3885a16f0422f7ec362fea12abb490535fd6539169da39c395",
       "transform": "copy"
     },
     "windows/native/monitor_recording_permission.cpp": {
@@ -375,6 +380,36 @@
       "sourceSha256": "5252172eeb47f1e7b85e1407b0e60b3c96bdb387d81c55593911f620dbf106d8",
       "transform": "copy"
     },
+    "windows/native/voice_memo_input.cpp": {
+      "sha256": "6e34f02fd1455c5482809ee8e7fe193645747eef59cc3260bad95a16dff958fb",
+      "sourceSha256": "6e34f02fd1455c5482809ee8e7fe193645747eef59cc3260bad95a16dff958fb",
+      "transform": "copy"
+    },
+    "windows/native/voice_memo_input.h": {
+      "sha256": "0be4b44b1b1b070ecb986963d2b379a64e141a25f48b4da02eb83ad6acab8c7e",
+      "sourceSha256": "0be4b44b1b1b070ecb986963d2b379a64e141a25f48b4da02eb83ad6acab8c7e",
+      "transform": "copy"
+    },
+    "windows/native/voice_memo_take.cpp": {
+      "sha256": "68e702905d2ffa07c9f04c4f415ca91fbcfe21a947778507ecbf8b36a8fd9aa9",
+      "sourceSha256": "68e702905d2ffa07c9f04c4f415ca91fbcfe21a947778507ecbf8b36a8fd9aa9",
+      "transform": "copy"
+    },
+    "windows/native/voice_memo_take.h": {
+      "sha256": "03c5aec5eb29ccdbc15adf4824a2f77c1bc1ba5d16e81e9903d49f2449a04856",
+      "sourceSha256": "03c5aec5eb29ccdbc15adf4824a2f77c1bc1ba5d16e81e9903d49f2449a04856",
+      "transform": "copy"
+    },
+    "windows/native/voice_memo_window.cpp": {
+      "sha256": "86c4a2d809dfca5c4b4ab077a5b5579fc5904414b21c83583e1212ebe1968dfa",
+      "sourceSha256": "86c4a2d809dfca5c4b4ab077a5b5579fc5904414b21c83583e1212ebe1968dfa",
+      "transform": "copy"
+    },
+    "windows/native/voice_memo_window.h": {
+      "sha256": "011944a9e8dda9019255514aff7c308f7b2053cee2c9d2eb8929721dafe432cc",
+      "sourceSha256": "011944a9e8dda9019255514aff7c308f7b2053cee2c9d2eb8929721dafe432cc",
+      "transform": "copy"
+    },
     "windows/native/webrtc_runtime_owner.cpp": {
       "sha256": "ab7180e4cd7227baeda96deb656feb262f19a405585a32015761e7b03b31e4aa",
       "sourceSha256": "ab7180e4cd7227baeda96deb656feb262f19a405585a32015761e7b03b31e4aa",
@@ -391,8 +426,8 @@
       "transform": "copy"
     },
     "windows/runner/CMakeLists.txt": {
-      "sha256": "9b2668e8e2816abe5209743faf500d5173646525a6cee796172f74a55da3c041",
-      "sourceSha256": "9b2668e8e2816abe5209743faf500d5173646525a6cee796172f74a55da3c041",
+      "sha256": "6739fdd21944ac90f383a3f9a0cfea584cd83e6f5181ebc26a4eaa410ca7783e",
+      "sourceSha256": "6739fdd21944ac90f383a3f9a0cfea584cd83e6f5181ebc26a4eaa410ca7783e",
       "transform": "copy"
     },
     "windows/runner/Runner.rc": {
@@ -401,13 +436,13 @@
       "transform": "copy"
     },
     "windows/runner/flutter_window.cpp": {
-      "sha256": "542c3c6aae98f799312cad497a070ef881d6e90fbd07d44f42573c957aaf946b",
-      "sourceSha256": "542c3c6aae98f799312cad497a070ef881d6e90fbd07d44f42573c957aaf946b",
+      "sha256": "71fc93864035e0c8ac5d74ad6f3218e9fd147b1aaba3ef8677e2c0f86bec0762",
+      "sourceSha256": "71fc93864035e0c8ac5d74ad6f3218e9fd147b1aaba3ef8677e2c0f86bec0762",
       "transform": "copy"
     },
     "windows/runner/flutter_window.h": {
-      "sha256": "f9ed2260ff670d05036bb6bf69eb81f8154da3ca676d2838b591ba9cadd5deb3",
-      "sourceSha256": "f9ed2260ff670d05036bb6bf69eb81f8154da3ca676d2838b591ba9cadd5deb3",
+      "sha256": "c03c0185301680844c50543d8a8242024f722e6c59c1c9e40085e1ad3b1becaf",
+      "sourceSha256": "c03c0185301680844c50543d8a8242024f722e6c59c1c9e40085e1ad3b1becaf",
       "transform": "copy"
     },
     "windows/runner/main.cpp": {
@@ -453,6 +488,6 @@
   },
   "platform": "windows",
   "schema": 1,
-  "sourceRevision": "e899f150262e5c093f2e84dd176071e9da14cb87",
-  "version": "0.4.0"
+  "sourceRevision": "14fb3528679663d74c635fcd1b12f9af0e578bf1",
+  "version": "0.6.0"
 }

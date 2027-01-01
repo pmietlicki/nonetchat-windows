@@ -100,11 +100,13 @@ struct Binding {
   bool inspection = false, preview = false;
   std::int32_t inspection_version = 1;
   bool video = false;
+  bool memo = false, recover_memo = false;
   bool operator==(const Binding& other) const {
     return id == other.id && token == other.token && file == other.file &&
            inspection == other.inspection && preview == other.preview &&
            inspection_version == other.inspection_version &&
-           video == other.video;
+           video == other.video && memo == other.memo &&
+           recover_memo == other.recover_memo;
   }
   Map Proof(bool released = false) const {
     if (preview) {
@@ -113,6 +115,7 @@ struct Binding {
                 {Value("fileId"), Value(file)},
                 {Value("released"), Value(released)}};
       if (video) proof[Value("kind")] = Value("audioVideo");
+      if (memo) proof[Value("filePurpose")] = Value("voiceMemo");
       return proof;
     }
     if (inspection) {
@@ -122,6 +125,8 @@ struct Binding {
                 {Value("released"), Value(released)}};
       if (inspection_version == 3)
         proof[Value("recordingKind")] = Value(video ? "audioVideo" : "audio");
+      if (memo) proof[Value("filePurpose")] = Value("voiceMemo");
+      if (recover_memo) proof[Value("recoverMemoPrefix")] = Value(true);
       return proof;
     }
     return {{Value("version"), Value(4)},
@@ -143,13 +148,20 @@ std::optional<Binding> ParseBinding(const Map& args, bool inspection,
   const bool typed = inspection && version == 3;
   const bool video_preview = preview && version == 2;
   const auto kind = Text(args, video_preview ? "kind" : "recordingKind");
+  const bool memo = Text(args, "filePurpose") == "voiceMemo";
+  const auto* recovery = Field(args, "recoverMemoPrefix");
+  const auto* recover_memo = recovery ? std::get_if<bool>(recovery) : nullptr;
   if (version != (inspection ? (typed ? 3 : 1)
                   : preview  ? (video_preview ? 2 : 1)
                              : 4) ||
       !id || *id < 0 || *id >= std::numeric_limits<std::int32_t>::max() ||
       !Token(token) || !Token(file) ||
       (typed && kind != "audio" && kind != "audioVideo") ||
-      (video_preview && kind != "audioVideo"))
+      (video_preview && kind != "audioVideo") ||
+      (args.count(Value("filePurpose")) &&
+       (!memo || !((typed && kind == "audio") || (preview && !video_preview)))) ||
+      (recovery && (!recover_memo || !*recover_memo || !memo ||
+                    !typed || kind != "audio")))
     return std::nullopt;
   return Binding{static_cast<std::int32_t>(*id),
                  token,
@@ -159,7 +171,9 @@ std::optional<Binding> ParseBinding(const Map& args, bool inspection,
                  typed           ? 3
                  : video_preview ? 2
                                  : 1,
-                 video_preview || (typed && kind == "audioVideo")};
+                 video_preview || (typed && kind == "audioVideo"),
+                 memo,
+                 recover_memo != nullptr};
 }
 void Error(std::unique_ptr<Result>& result, const Binding& binding,
            bool released) {
@@ -169,12 +183,38 @@ void Error(std::unique_ptr<Result>& result, const Binding& binding,
                Value(binding.Proof(released)));
 }
 
+bool AttestedBytes(std::optional<std::int64_t> bytes, const std::string& sha) {
+  return bytes && *bytes > 0 &&
+         static_cast<std::uint64_t>(*bytes) <= MonitorRecordingStream::max_bytes &&
+         sha.size() == 64 &&
+         std::all_of(sha.begin(), sha.end(), [](char c) {
+           return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+         });
+}
+
+std::unique_ptr<MonitorRecordingMemoLoan> BorrowMemoLoan(
+    const Map& args, std::int64_t bytes) {
+  const auto budget = Integer(args, "fileBudget");
+  const auto lock = Integer(args, "fileLock");
+  if (!budget || bytes > *budget || !lock || *lock <= 0 ||
+      static_cast<std::uint64_t>(*lock) >
+          std::numeric_limits<std::uintptr_t>::max())
+    return nullptr;
+  auto loan = std::make_unique<MonitorRecordingMemoLoan>(
+      Text(args, "fileAccount"), Text(args, "fileBinding"),
+      static_cast<std::uint64_t>(*budget));
+  const auto handle = reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(*lock));
+  if (loan->Duplicate(handle) != S_OK) return nullptr;
+  return loan;
+}
+
 struct Work;
 enum class CompletionKind { ready, closed, command, texture };
-enum class PreviewAction { play, pause, seek };
+enum class PreviewAction { play, pause, seek, rate };
 struct PreviewCommand {
   PreviewAction action;
   std::int64_t position_us = 0;
+  std::int32_t rate_percent = 100;
 };
 struct Completion {
   std::shared_ptr<Work> work;
@@ -229,6 +269,7 @@ struct Work : std::enable_shared_from_this<Work> {
   std::atomic<bool> texture_pending{false};
   std::uint64_t expected_bytes = 0;
   std::string expected_sha;
+  std::unique_ptr<MonitorRecordingMemoLoan> memo_loan;
   std::atomic<bool> preview_attested{
       false};  // Published through opened's release/acquire.
   std::int64_t indexed_duration_us = 0;
@@ -242,6 +283,8 @@ struct Work : std::enable_shared_from_this<Work> {
   // Written by the worker before closed=true, read on UI only after that proof.
   std::optional<MonitorAacMetadata> metadata;
   std::optional<MonitorAvMetadata> av_metadata;
+  std::optional<fmp4::AudioPrefix> recovered_prefix;
+  std::string recovered_sha;
   std::mutex preview_mutex;
   std::condition_variable preview_changed;
   std::optional<PreviewCommand> preview_command;
@@ -436,13 +479,17 @@ struct Work : std::enable_shared_from_this<Work> {
           });
         } else
           audio = std::make_unique<MonitorAacInspector>();
-        status =
-            Retired() ? E_ABORT : file->Read(path, binding.file, container);
+        status = Retired()
+                     ? E_ABORT
+                     : file->Read(path, binding.file, container, memo_loan.get());
+        if (SUCCEEDED(status) && memo_loan)
+          status = VerifyFile(*file);
         if (SUCCEEDED(status)) {
           opened.store(true);
-          status = Retired()       ? E_ABORT
-                   : binding.video ? video->Inspect(*file)
-                                   : audio->Inspect(file->stream());
+          if (Retired()) status = E_ABORT;
+          else if (binding.video) status = video->Inspect(*file);
+          else if (binding.recover_memo) status = InspectMemoPrefix(*file, *audio);
+          else status = audio->Inspect(file->stream());
         }
       }
     } catch (...) {
@@ -462,14 +509,20 @@ struct Work : std::enable_shared_from_this<Work> {
       const auto reader_error = !audio_done.resources_closed
                                     ? audio_done.cleanup_status
                                     : video_done.cleanup_status;
-      const auto release =
+      auto release =
           readers_closed ? (file ? file->Close() : S_OK) : reader_error;
+      if (readers_closed && release == S_OK && memo_loan)
+        release = memo_loan->Close();
       const bool released = readers_closed && release == S_OK;
       Fail(audio_done.inspection_status);
       Fail(video_done.inspection_status);
       cleanup.store(released ? S_OK : FAILED(release) ? release : E_FAIL);
       if (released) {
         if (Retired()) Fail(E_ABORT);
+        if (memo_loan &&
+            (!audio_done.media || audio_done.media->rate != 44100 ||
+             audio_done.media->channels != 1))
+          Fail(MF_E_INVALIDMEDIATYPE);
         if (SUCCEEDED(error.load())) {
           if (binding.video && video_done.media) {
             av_metadata = video_done.media;
@@ -484,7 +537,28 @@ struct Work : std::enable_shared_from_this<Work> {
       WaitCounter(&close_generation, generation);
     }
   }
-  HRESULT VerifyPreview(MonitorRecordingFile& file) {
+  HRESULT InspectMemoPrefix(MonitorRecordingFile& file,
+                            MonitorAacInspector& audio) {
+    const auto weak = weak_from_this();
+    const auto current = [weak] {
+      const auto work = weak.lock();
+      return work && !work->Retired();
+    };
+    const auto prefix = fmp4::InspectInterruptedAudio(
+        expected_bytes, memo_loan->budget,
+        [&](std::uint64_t at, std::uint8_t* data, std::size_t count) {
+          return current() && file.ReadPinnedAt(at, data, count) == S_OK;
+        });
+    if (!prefix) return current() ? MF_E_INVALID_FILE_FORMAT : E_ABORT;
+
+    const auto digest = MonitorRecordingDigest(
+        file, prefix->bytes, current, recovered_sha, &*prefix);
+    if (FAILED(digest)) return digest;
+    const auto status = audio.Inspect(file.stream(), &*prefix, current);
+    if (status == S_OK) recovered_prefix = prefix;
+    return status;
+  }
+  HRESULT VerifyFile(MonitorRecordingFile& file) {
     if (!expected_bytes) return binding.video ? E_INVALIDARG : S_OK;
     std::uint64_t length = 0;
     auto hr = file.ReadPinnedLength(&length);
@@ -504,7 +578,6 @@ struct Work : std::enable_shared_from_this<Work> {
         file, length, [this] { return !Retired(); }, digest);
     if (FAILED(hr)) return hr;
     if (digest != expected_sha) return E_INVALIDARG;
-    preview_attested = true;
     return S_OK;
   }
   void RunPreview() noexcept {
@@ -527,9 +600,11 @@ struct Work : std::enable_shared_from_this<Work> {
                   : file->Read(path, binding.file,
                                binding.video
                                    ? MonitorRecordingContainer::audio_video_mp4
-                                   : MonitorRecordingContainer::audio_m4a);
+                                   : MonitorRecordingContainer::audio_m4a,
+                               memo_loan.get());
         if (SUCCEEDED(status))
-          status = Retired() ? E_ABORT : VerifyPreview(*file);
+          status = Retired() ? E_ABORT : VerifyFile(*file);
+        if (SUCCEEDED(status) && expected_bytes) preview_attested = true;
         if (SUCCEEDED(status))
           status =
               Retired() ? E_ABORT : player->Open(file->stream(), binding.video);
@@ -553,6 +628,9 @@ struct Work : std::enable_shared_from_this<Work> {
               break;
             case PreviewAction::seek:
               command_result = player->Seek(command->position_us);
+              break;
+            case PreviewAction::rate:
+              command_result = player->SetRate(command->rate_percent);
               break;
           }
         }
@@ -600,10 +678,11 @@ struct Work : std::enable_shared_from_this<Work> {
       const auto generation = ReadCounter(&close_generation);
       const auto player_close = player ? player->Close() : S_OK;
       const bool pixels_closed = !texture || texture->State().closed;
-      const auto release = player_close == S_OK && pixels_closed
+      auto release = player_close == S_OK && pixels_closed
                                ? (file ? file->Close() : S_OK)
                            : player_close != S_OK ? player_close
                                                   : S_FALSE;
+      if (release == S_OK && memo_loan) release = memo_loan->Close();
       const bool released =
           player_close == S_OK && pixels_closed && release == S_OK;
       cleanup.store(released ? S_OK : FAILED(release) ? release : E_FAIL);
@@ -684,6 +763,10 @@ struct Purpose {
         attached = false;
       }
       if (!CloseThreadHandle()) return false;
+      if (!worker_launched && work->memo_loan) {
+        if (work->memo_loan->Close() != S_OK) return false;
+        work->closed.store(true);
+      }
       retained.reset();
       return true;
     } catch (...) {
@@ -816,7 +899,8 @@ struct MonitorRecordingBridge::Impl : std::enable_shared_from_this<Impl> {
     const bool released = Released(selected);
     const auto& data = selected->work->metadata;
     if (!released || FAILED(status.error) || FAILED(status.cleanup) || !data ||
-        (selected->binding.video && !selected->work->av_metadata)) {
+        (selected->binding.video && !selected->work->av_metadata) ||
+        (selected->binding.recover_memo && !selected->work->recovered_prefix)) {
       Error(selected->start, selected->binding, released);
       return;
     }
@@ -829,6 +913,22 @@ struct MonitorRecordingBridge::Impl : std::enable_shared_from_this<Impl> {
     proof[Value("firstSampleUs")] = Value(data->first_sample_us);
     proof[Value("secondSampleUs")] = Value(data->second_sample_us);
     proof[Value("endSampleUs")] = Value(data->end_sample_us);
+    if (selected->binding.memo)
+      proof[Value("sha256")] = Value(selected->work->expected_sha);
+    if (selected->binding.recover_memo) {
+      const auto& prefix = *selected->work->recovered_prefix;
+      const auto at = static_cast<std::int64_t>(prefix.duration.offset);
+      std::vector<std::int64_t> offsets{at};
+      if (prefix.duration.width == 8) offsets.push_back(at + 4);
+      std::vector<std::uint8_t> replacements(prefix.duration.width);
+      prefix.ApplyDuration(prefix.duration.offset, replacements.data(),
+                           replacements.size());
+      proof[Value("sourceBytes")] =
+          Value(static_cast<std::int64_t>(selected->work->expected_bytes));
+      proof[Value("recoveredSha256")] = Value(selected->work->recovered_sha);
+      proof[Value("durationOffsets")] = Value(std::move(offsets));
+      proof[Value("durationBytes")] = Value(std::move(replacements));
+    }
     if (selected->binding.video) {
       const auto& video = *selected->work->av_metadata;
       proof[Value("videoCodec")] = Value("video/avc");
@@ -856,6 +956,7 @@ struct MonitorRecordingBridge::Impl : std::enable_shared_from_this<Impl> {
     proof[Value("failed")] =
         Value(state.failed || FAILED(status.error) || FAILED(status.cleanup));
     proof[Value("positionUs")] = Value(state.position_us);
+    proof[Value("ratePercent")] = Value(state.rate_percent);
     proof[Value("durationUs")] = Value(state.duration_us);
     if (selected->work->preview_attested) {
       proof[Value("bytes")] =
@@ -1111,16 +1212,34 @@ struct MonitorRecordingBridge::Impl : std::enable_shared_from_this<Impl> {
     selected->work->support = support;
     selected->work->dispatcher = dispatcher;
     auto payload = std::make_unique<std::shared_ptr<Work>>(selected->work);
+    if (binding.memo) {
+      const auto bytes = Integer(args, "bytes");
+      const auto sha = Text(args, "sha256");
+      if (!AttestedBytes(bytes, sha)) {
+        Error(reply, binding, true);
+        return;
+      }
+      selected->work->expected_bytes = static_cast<std::uint64_t>(*bytes);
+      selected->work->expected_sha = sha;
+      selected->work->memo_loan = BorrowMemoLoan(args, *bytes);
+      if (!selected->work->memo_loan) {
+        Error(reply, binding, true);
+        return;
+      }
+    }
     inspection = selected;
     selected->start = std::move(reply);
     selected->worker_handle = reinterpret_cast<HANDLE>(
         _beginthreadex(nullptr, 0, RunWork, payload.get(), 0, nullptr));
     if (!selected->worker_handle) {
       selected->work->Fail(E_FAIL);
-      selected->work->closed.store(true);
+      const auto& loan = selected->work->memo_loan;
+      const bool released = !loan || loan->Close() == S_OK;
+      selected->work->closed.store(released);
       selected->work->Stop();
-      Error(selected->start, binding, true);
+      Error(selected->start, binding, released);
     } else {
+      selected->worker_launched = true;
       payload.release();
       if (!selected->CloseThreadHandle()) {
         selected->work->Stop();
@@ -1149,16 +1268,11 @@ struct MonitorRecordingBridge::Impl : std::enable_shared_from_this<Impl> {
     const auto path = Wide(Text(args, "path"));
     const auto bytes = Integer(args, "bytes");
     const auto sha = Text(args, "sha256");
-    const bool attested =
-        bytes && *bytes > 0 &&
-        static_cast<std::uint64_t>(*bytes) <=
-            MonitorRecordingStream::max_bytes &&
-        sha.size() == 64 && std::all_of(sha.begin(), sha.end(), [](char c) {
-          return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-        });
+    const bool attested = AttestedBytes(bytes, sha);
     if (path.empty() ||
         (binding.video &&
          (!attested || !textures || !MonitorPreviewPlayer::VideoSupported())) ||
+        (binding.memo && !attested) ||
         ((!sha.empty() || bytes.has_value()) && !attested)) {
       Error(reply, binding, true);
       return;
@@ -1185,6 +1299,13 @@ struct MonitorRecordingBridge::Impl : std::enable_shared_from_this<Impl> {
           });
     }
     auto payload = std::make_unique<std::shared_ptr<Work>>(selected->work);
+    if (binding.memo) {
+      selected->work->memo_loan = BorrowMemoLoan(args, *bytes);
+      if (!selected->work->memo_loan) {
+        Error(reply, binding, true);
+        return;
+      }
+    }
     preview = selected;  // Index before the first actual registrar/native call.
     selected->start = std::move(reply);
     if (selected->work->texture) {
@@ -1197,8 +1318,10 @@ struct MonitorRecordingBridge::Impl : std::enable_shared_from_this<Impl> {
       selected->work->Fail(E_FAIL);
       selected->work->Stop();
       if (selected->work->texture) selected->work->texture->ContinueClose();
+      const auto& loan = selected->work->memo_loan;
       const bool closed =
-          !selected->work->texture || selected->work->texture->State().closed;
+          (!loan || loan->Close() == S_OK) &&
+          (!selected->work->texture || selected->work->texture->State().closed);
       selected->work->closed.store(closed);
       if (!closed) selected->retained = selected;
       Error(selected->start, binding, closed);
@@ -1317,12 +1440,14 @@ bool MonitorRecordingBridge::Handle(const flutter::MethodCall<Value>& call,
   const bool inspect = name == "nonetWindowsInspectCapabilities" ||
                        name == "nonetWindowsInspectAudio" ||
                        name == "nonetWindowsInspectMedia" ||
+                       name == "nonetWindowsInspectMemoPrefix" ||
                        name == "nonetWindowsInspectStop";
   const bool preview =
       name == "nonetWindowsPreviewCapabilities" ||
       name == "nonetWindowsPreviewOpen" || name == "nonetWindowsPreviewState" ||
       name == "nonetWindowsPreviewPlay" || name == "nonetWindowsPreviewPause" ||
-      name == "nonetWindowsPreviewSeek" || name == "nonetWindowsPreviewStop";
+      name == "nonetWindowsPreviewSeek" || name == "nonetWindowsPreviewRate" ||
+      name == "nonetWindowsPreviewStop";
   if (!inspect && !preview && name != "nonetWindowsRecordingCapabilities" &&
       name != "nonetWindowsRecordingStart" &&
       name != "nonetWindowsRecordingState" &&
@@ -1352,8 +1477,8 @@ bool MonitorRecordingBridge::Handle(const flutter::MethodCall<Value>& call,
       const bool audio = self->software_ready && !self->retired &&
                          self->window && MonitorPreviewPlayer::Supported();
       result->Success(Value(
-          audio ? (self->textures && MonitorPreviewPlayer::VideoSupported() ? 3
-                                                                            : 1)
+          audio ? (self->textures && MonitorPreviewPlayer::VideoSupported() ? 7
+                                                                            : 5)
                 : 0));
       return true;
     }
@@ -1366,7 +1491,9 @@ bool MonitorRecordingBridge::Handle(const flutter::MethodCall<Value>& call,
     if ((name == "nonetWindowsInspectMedia" &&
          binding->inspection_version != 3) ||
         (name == "nonetWindowsInspectAudio" &&
-         (binding->inspection_version != 1 || binding->video))) {
+         (binding->inspection_version != 1 || binding->video)) ||
+        (name != "nonetWindowsInspectStop" &&
+         (name == "nonetWindowsInspectMemoPrefix") != binding->recover_memo)) {
       Error(result, *binding, true);
       return true;
     }
@@ -1375,7 +1502,8 @@ bool MonitorRecordingBridge::Handle(const flutter::MethodCall<Value>& call,
     else if (name == "nonetWindowsRecordingStop")
       self->Stop(*binding, result);
     else if (name == "nonetWindowsInspectAudio" ||
-             name == "nonetWindowsInspectMedia")
+             name == "nonetWindowsInspectMedia" ||
+             name == "nonetWindowsInspectMemoPrefix")
       self->Inspect(*args, *binding, result);
     else if (name == "nonetWindowsInspectStop")
       self->Stop(*binding, result);
@@ -1396,6 +1524,15 @@ bool MonitorRecordingBridge::Handle(const flutter::MethodCall<Value>& call,
           return true;
         }
         command = PreviewCommand{PreviewAction::seek, *position};
+      }
+      if (name == "nonetWindowsPreviewRate") {
+        const auto percent = Integer(*args, "ratePercent");
+        if (binding->video || !percent || *percent < 50 || *percent > 200) {
+          Error(result, *binding, false);
+          return true;
+        }
+        command = PreviewCommand{
+            PreviewAction::rate, 0, static_cast<std::int32_t>(*percent)};
       }
       self->PreviewControl(*binding, command, result);
     } else {

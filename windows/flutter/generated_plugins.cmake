@@ -3,12 +3,15 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  app_links
   battery_plus
   bonsoir_windows
+  desktop_drop
   file_selector_windows
   flutter_secure_storage_windows
   flutter_webrtc
   geolocator_windows
+  local_auth_windows
   permission_handler_windows
   record_windows
   universal_ble

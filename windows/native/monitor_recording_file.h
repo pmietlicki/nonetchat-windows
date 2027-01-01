@@ -25,6 +25,26 @@ std::wstring MonitorRecordingSupportDirectory() noexcept;
 // error.
 enum class MonitorRecordingContainer { audio_m4a, audio_video_mp4 };
 
+// Duplicate the original account lock on the caller before dispatch. The
+// worker verifies its identity and drains its file before releasing the loan.
+class MonitorRecordingMemoLoan final {
+ public:
+  MonitorRecordingMemoLoan(std::string account, std::string binding,
+                           std::uint64_t budget);
+  ~MonitorRecordingMemoLoan();
+  MonitorRecordingMemoLoan(const MonitorRecordingMemoLoan&) = delete;
+  MonitorRecordingMemoLoan& operator=(const MonitorRecordingMemoLoan&) = delete;
+
+  HRESULT Duplicate(HANDLE original) noexcept;
+  HRESULT Close() noexcept;
+  const std::string account, binding;
+  const std::uint64_t budget;
+
+ private:
+  friend class MonitorRecordingFile;
+  HANDLE lock_ = nullptr;
+};
+
 class MonitorRecordingFile final {
  public:
   explicit MonitorRecordingFile(
@@ -35,7 +55,8 @@ class MonitorRecordingFile final {
   MonitorRecordingFile& operator=(const MonitorRecordingFile&) = delete;
 
   HRESULT Create(const std::wstring& requested, const std::string& file_id,
-                 std::uint64_t byte_budget) noexcept;
+                 std::uint64_t byte_budget,
+                 const MonitorRecordingMemoLoan* memo = nullptr) noexcept;
   // AV preparation pins the exact typed account/marker before source attach,
   // without choosing per-track starts or creating payload bytes. The same
   // worker starts its owned stream only after both original local times exist.
@@ -45,7 +66,8 @@ class MonitorRecordingFile final {
                   std::uint64_t video_start_hns) noexcept;
   HRESULT Read(const std::wstring& requested, const std::string& file_id,
                MonitorRecordingContainer container =
-                   MonitorRecordingContainer::audio_m4a) noexcept;
+                   MonitorRecordingContainer::audio_m4a,
+               const MonitorRecordingMemoLoan* memo = nullptr) noexcept;
   // Local MediaPlayer borrows only this pinned, read-only path, never a URL.
   HRESULT PinRead(const std::wstring& requested, const std::string& file_id,
                   MonitorRecordingContainer container =
@@ -59,6 +81,7 @@ class MonitorRecordingFile final {
   IMFByteStream* stream() const noexcept;
   HRESULT failure() const noexcept;
   bool quota_prefix() const noexcept;
+  std::uint64_t closed_audio_bytes() const noexcept;
   fmp4::Stop limit() const noexcept;
   const std::wstring& path() const noexcept { return path_; }
   bool closed() const noexcept { return closed_; }
@@ -67,10 +90,12 @@ class MonitorRecordingFile final {
   HRESULT Open(const std::wstring&, const std::string&, bool read, bool stream,
                std::uint64_t byte_budget = 0,
                MonitorRecordingContainer container =
-                   MonitorRecordingContainer::audio_m4a) noexcept;
+                   MonitorRecordingContainer::audio_m4a,
+               const MonitorRecordingMemoLoan* memo = nullptr) noexcept;
   HRESULT PinDirectory(const std::wstring& path);
   HRESULT PinFile(const std::wstring& path, bool marker);
-  HRESULT CheckMarker(const std::string& account, const std::string& id);
+  HRESULT CheckMarker(const std::string& account, const std::string& id,
+                      const MonitorRecordingMemoLoan* memo);
   const DWORD thread_;
   std::wstring support_, path_;
   std::vector<HANDLE> handles_;

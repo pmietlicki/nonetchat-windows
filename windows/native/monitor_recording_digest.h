@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <functional>
 #include <string>
+#include "fmp4_audio_recovery.h"
 #include "monitor_recording_file.h"
 #include "monitor_recording_stream.h"
 namespace nonet {
@@ -13,7 +14,8 @@ namespace nonet {
 inline HRESULT MonitorRecordingDigest(MonitorRecordingFile& file,
                                       std::uint64_t bytes,
                                       const std::function<bool()>& current,
-                                      std::string& result) {
+                                      std::string& result,
+                                      const fmp4::AudioPrefix* prefix = nullptr) {
   struct Hash {
     BCRYPT_ALG_HANDLE algorithm = nullptr;
     BCRYPT_HASH_HANDLE value = nullptr;
@@ -22,7 +24,8 @@ inline HRESULT MonitorRecordingDigest(MonitorRecordingFile& file,
       if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
     }
   } hash;
-  if (!bytes || bytes > MonitorRecordingStream::max_bytes || !current)
+  if (!bytes || bytes > MonitorRecordingStream::max_bytes || !current ||
+      (prefix && prefix->bytes != bytes))
     return E_INVALIDARG;
   if (BCryptOpenAlgorithmProvider(&hash.algorithm, BCRYPT_SHA256_ALGORITHM,
                                   nullptr, 0) < 0 ||
@@ -36,6 +39,7 @@ inline HRESULT MonitorRecordingDigest(MonitorRecordingFile& file,
         (std::min)(std::uint64_t(block.size()), bytes - at));
     const auto hr = file.ReadPinnedAt(at, block.data(), count);
     if (FAILED(hr)) return hr;
+    if (prefix) prefix->ApplyDuration(at, block.data(), count);
     if (BCryptHashData(hash.value, block.data(), static_cast<ULONG>(count), 0) <
         0)
       return E_FAIL;

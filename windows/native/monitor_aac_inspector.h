@@ -10,6 +10,8 @@
 #include <memory>
 #include <optional>
 
+#include "fmp4_audio_recovery.h"
+
 namespace nonet {
 
 struct MonitorAacMetadata {
@@ -36,7 +38,9 @@ class MonitorAacInspector final {
   ~MonitorAacInspector();
   MonitorAacInspector(const MonitorAacInspector&) = delete;
   MonitorAacInspector& operator=(const MonitorAacInspector&) = delete;
-  HRESULT Inspect(IMFByteStream* owned_stream) noexcept;
+  HRESULT Inspect(IMFByteStream* owned_stream,
+                  const fmp4::AudioPrefix* prefix = nullptr,
+                  std::function<bool()> current = {}) noexcept;
   MonitorAacInspectedClose Close() noexcept;
 
  private:
